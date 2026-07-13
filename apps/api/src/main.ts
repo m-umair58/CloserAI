@@ -1,0 +1,58 @@
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe, Logger } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ConfigService } from '@nestjs/config';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import { json } from 'express';
+import { AppModule } from './app.module';
+import { AppEnv } from './config/env';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
+  const config = app.get(ConfigService<AppEnv, true>);
+  const logger = new Logger('Bootstrap');
+
+  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(cookieParser(config.get('COOKIE_SECRET')));
+
+  // Preserve raw body for Retell signature verification
+  app.use(
+    json({
+      verify: (req: import('express').Request & { rawBody?: Buffer }, _res, buf) => {
+        if (req.originalUrl?.includes('/webhooks/retell') || req.originalUrl?.includes('/retell/functions')) {
+          req.rawBody = Buffer.from(buf);
+        }
+      },
+      limit: '2mb',
+    }),
+  );
+
+  app.setGlobalPrefix('api');
+  app.enableCors({
+    origin: config.get('WEB_URL'),
+    credentials: true,
+  });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: false,
+    }),
+  );
+
+  const swagger = new DocumentBuilder()
+    .setTitle('CloserAI API')
+    .setDescription('AI Sales Call Closer powered by Retell AI')
+    .setVersion('1.0')
+    .addCookieAuth('closerai_session')
+    .build();
+  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+
+  const port = config.get('API_PORT');
+  await app.listen(port);
+  logger.log(`CloserAI API listening on http://localhost:${port}`);
+  logger.log(`Swagger docs at http://localhost:${port}/api/docs`);
+}
+
+bootstrap();

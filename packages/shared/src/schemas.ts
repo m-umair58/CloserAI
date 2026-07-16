@@ -80,6 +80,9 @@ export const startCallSchema = z.object({
   idempotencyKey: z.string().max(100).optional(),
 });
 
+/** Same payload as phone outbound; no destination number required (browser mic). */
+export const startWebCallSchema = startCallSchema;
+
 export const bookMeetingArgsSchema = z.object({
   lead_id: z.string().min(1),
   call_id: z.string().min(1),

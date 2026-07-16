@@ -25,12 +25,26 @@ export class SettingsController {
     return {
       organization: org,
       retell: {
-        configured: Boolean(this.config.get('RETELL_API_KEY')),
-        agentIdConfigured: Boolean(this.config.get('RETELL_AGENT_ID') || org.settings?.retellAgentId),
-        phoneConfigured: Boolean(
-          this.config.get('RETELL_PHONE_NUMBER') || org.settings?.retellPhoneNumber,
+        configured: Boolean(
+          String(this.config.get('RETELL_API_KEY') || process.env.RETELL_API_KEY || '').trim(),
         ),
-        webhookUrl: this.config.get('RETELL_WEBHOOK_URL') || null,
+        agentIdConfigured: Boolean(
+          String(
+            this.config.get('RETELL_AGENT_ID') ||
+              process.env.RETELL_AGENT_ID ||
+              org.settings?.retellAgentId ||
+              '',
+          ).trim(),
+        ),
+        phoneConfigured: Boolean(
+          String(
+            this.config.get('RETELL_PHONE_NUMBER') ||
+              process.env.RETELL_PHONE_NUMBER ||
+              org.settings?.retellPhoneNumber ||
+              '',
+          ).trim(),
+        ),
+        webhookUrl: this.config.get('RETELL_WEBHOOK_URL') || process.env.RETELL_WEBHOOK_URL || null,
         demoMode: this.config.get('DEMO_MODE'),
       },
       webhookStatus: {

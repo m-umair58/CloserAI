@@ -1,3 +1,4 @@
+import { resolve } from 'path';
 import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -27,10 +28,19 @@ import { AuthGuard } from './common/guards/auth.guard';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { AuthService } from './modules/auth/auth.service';
 
+const envFilePath = [
+  resolve(process.cwd(), '../../.env'),
+  resolve(process.cwd(), '.env'),
+  resolve(__dirname, '../../../.env'),
+  resolve(__dirname, '../.env'),
+];
+
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      // Env is preloaded in load-env.ts; keep these paths as a fallback
+      envFilePath,
       validate: validateEnv,
     }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),

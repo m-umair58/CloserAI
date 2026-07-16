@@ -7,6 +7,7 @@ import { api, ApiClientError } from '@/lib/api';
 import { Badge, Button, Card, ScorePill, Skeleton } from '@/components/ui';
 import Link from 'next/link';
 import { formatDuration } from '@/lib/utils';
+import { WebCallPanel } from '@/components/web-call-panel';
 
 export default function LeadDetailPage() {
   const params = useParams<{ id: string }>();
@@ -22,19 +23,18 @@ export default function LeadDetailPage() {
     queryFn: () => api<any[]>('/campaigns'),
   });
 
+  const activeCampaign = (campaigns || []).find((c: any) => c.status === 'ACTIVE');
+
   const startCall = useMutation({
     mutationFn: async () => {
-      const active = (campaigns || []).find((c: any) => c.status === 'ACTIVE');
-      if (!active) throw new ApiClientError('NO_CAMPAIGN', 'No active campaign');
+      if (!activeCampaign) throw new ApiClientError('NO_CAMPAIGN', 'No active campaign');
       const confirmed = window.confirm(
-        process.env.NEXT_PUBLIC_DEMO_MODE === 'true' && !process.env.NEXT_PUBLIC_RETELL_LIVE
-          ? 'This will attempt a REAL Retell outbound call if RETELL_API_KEY is configured. Continue?'
-          : 'Start a real Retell AI outbound call to this lead?',
+        'This will attempt a REAL Retell outbound phone call (requires RETELL_PHONE_NUMBER). Continue?',
       );
       if (!confirmed) throw new ApiClientError('CANCELLED', 'Cancelled');
       return api(`/leads/${params.id}/calls`, {
         method: 'POST',
-        body: JSON.stringify({ campaignId: active.id }),
+        body: JSON.stringify({ campaignId: activeCampaign.id }),
       });
     },
     onSuccess: (call: any) => {
@@ -71,8 +71,9 @@ export default function LeadDetailPage() {
         <Button
           disabled={lead.doNotCall || startCall.isPending}
           onClick={() => startCall.mutate()}
+          variant="secondary"
         >
-          Start AI Call (Retell)
+          Start Phone Call (Retell)
         </Button>
       </div>
 
@@ -80,7 +81,13 @@ export default function LeadDetailPage() {
         <Card className="border-red-200 bg-red-50 p-4 text-sm text-red-800">
           This lead is marked do-not-call. Outbound calling is blocked at API and service layers.
         </Card>
-      ) : null}
+      ) : (
+        <WebCallPanel
+          leadId={lead.id}
+          campaignId={activeCampaign?.id}
+          disabled={lead.doNotCall}
+        />
+      )}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="space-y-2 p-4 text-sm lg:col-span-1">
@@ -107,6 +114,7 @@ export default function LeadDetailPage() {
                   <p className="text-xs text-muted-foreground">
                     {new Date(c.createdAt).toLocaleString()}
                     {c.isSimulated ? ' · Simulated' : ''}
+                    {(c.metadata as { callType?: string } | null)?.callType === 'web' ? ' · Web call' : ''}
                   </p>
                 </div>
                 <ScorePill score={c.leadScore} />

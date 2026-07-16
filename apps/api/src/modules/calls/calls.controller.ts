@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { startCallSchema } from '@closerai/shared';
+import { startCallSchema, startWebCallSchema } from '@closerai/shared';
 import { CallsService } from './calls.service';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SessionUser } from '../auth/auth.service';
@@ -52,8 +52,26 @@ export class CallsController {
       leadId,
       campaignId: body.campaignId,
       retell: !call.isSimulated,
+      callType: 'phone',
     });
     return call;
+  }
+
+  @Post('leads/:leadId/web-calls')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  async startWeb(
+    @CurrentUser() user: SessionUser,
+    @Param('leadId') leadId: string,
+    @Body(new ZodValidationPipe(startWebCallSchema))
+    body: { campaignId: string; idempotencyKey?: string },
+  ) {
+    const result = await this.calls.startWebCall(user, leadId, body);
+    await this.audit.log(user.organizationId, user.id, 'WEB_CALL_STARTED', 'Call', result.call.id, {
+      leadId,
+      campaignId: body.campaignId,
+      callType: 'web',
+    });
+    return result;
   }
 
   @Post('calls/:id/retry')

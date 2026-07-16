@@ -9,7 +9,6 @@ import { ConfigService } from '@nestjs/config';
 import {
   CallStatus,
   LeadStatus,
-  CampaignStatus,
   startCallSchema,
   normalizePhone,
 } from '@closerai/shared';
@@ -100,23 +99,10 @@ export class CallsService {
     });
   }
 
-  async startOutboundCall(
-    user: SessionUser,
-    leadId: string,
-    input: { campaignId: string; idempotencyKey?: string },
-  ) {
-    const parsed = startCallSchema.parse(input);
-    const lead = await this.leads.ensureNotDoNotCall(user.organizationId, leadId);
-    const phone = normalizePhone(lead.phone);
-    if (!phone) {
-      throw new BadRequestException({ code: 'INVALID_PHONE', message: 'Invalid lead phone number' });
-    }
-
-    const campaign = await this.campaigns.getActive(user.organizationId, parsed.campaignId);
-
+  private async assertNoActiveCall(organizationId: string, leadId: string) {
     const active = await this.prisma.call.findFirst({
       where: {
-        organizationId: user.organizationId,
+        organizationId,
         leadId,
         status: { in: [CallStatus.QUEUED, CallStatus.RINGING, CallStatus.IN_PROGRESS] },
       },
@@ -128,23 +114,35 @@ export class CallsService {
         details: { callId: active.id },
       });
     }
+  }
 
-    const agentId = campaign.retellAgentId || this.config.get('RETELL_AGENT_ID');
-    const fromNumber = campaign.retellPhoneNumber || this.config.get('RETELL_PHONE_NUMBER');
-    if (!agentId || !fromNumber) {
-      throw new ServiceUnavailableException({
-        code: 'MISSING_RETELL_CONFIG',
-        message: 'Missing Retell agent ID or phone number configuration',
-      });
-    }
-
+  private async buildLeadCallContext(
+    user: SessionUser,
+    lead: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      companyName: string;
+      jobTitle: string | null;
+      industry: string | null;
+      companySize: string | null;
+      source: string | null;
+      knownPainPoint: string | null;
+      timezone: string | null;
+    },
+    campaign: {
+      id: string;
+      productName: string;
+      defaultObjective: string | null;
+    },
+  ) {
     const org = await this.prisma.organization.findUniqueOrThrow({
       where: { id: user.organizationId },
       include: { settings: true },
     });
 
     const previousCalls = await this.prisma.call.findMany({
-      where: { leadId, status: CallStatus.COMPLETED },
+      where: { leadId: lead.id, status: CallStatus.COMPLETED },
       orderBy: { createdAt: 'desc' },
       take: 3,
       select: { callSummary: true, callOutcome: true, createdAt: true },
@@ -157,22 +155,7 @@ export class CallsService {
             .map((c) => `${c.createdAt.toISOString()}: ${c.callOutcome} — ${c.callSummary ?? 'n/a'}`)
             .join(' | ');
 
-    const call = await this.prisma.call.create({
-      data: {
-        organizationId: user.organizationId,
-        leadId,
-        campaignId: campaign.id,
-        status: CallStatus.QUEUED,
-        direction: 'OUTBOUND',
-        isSimulated: false,
-        metadata: {
-          startedBy: user.id,
-          idempotencyKey: parsed.idempotencyKey ?? null,
-        },
-      },
-    });
-
-    const dynamicVars = buildDynamicVariables({
+    return buildDynamicVariables({
       lead_id: lead.id,
       campaign_id: campaign.id,
       first_name: lead.firstName,
@@ -190,6 +173,49 @@ export class CallsService {
       sales_rep_phone: org.settings?.transferNumber ?? this.config.get('RETELL_TRANSFER_NUMBER') ?? '',
       company_timezone: org.timezone,
       lead_timezone: lead.timezone ?? org.timezone,
+    });
+  }
+
+  async startOutboundCall(
+    user: SessionUser,
+    leadId: string,
+    input: { campaignId: string; idempotencyKey?: string },
+  ) {
+    const parsed = startCallSchema.parse(input);
+    const lead = await this.leads.ensureNotDoNotCall(user.organizationId, leadId);
+    const phone = normalizePhone(lead.phone);
+    if (!phone) {
+      throw new BadRequestException({ code: 'INVALID_PHONE', message: 'Invalid lead phone number' });
+    }
+
+    const campaign = await this.campaigns.getActive(user.organizationId, parsed.campaignId);
+    await this.assertNoActiveCall(user.organizationId, leadId);
+
+    const agentId = campaign.retellAgentId || this.config.get('RETELL_AGENT_ID');
+    const fromNumber = campaign.retellPhoneNumber || this.config.get('RETELL_PHONE_NUMBER');
+    if (!agentId || !fromNumber) {
+      throw new ServiceUnavailableException({
+        code: 'MISSING_RETELL_CONFIG',
+        message: 'Missing Retell agent ID or phone number configuration',
+      });
+    }
+
+    const dynamicVars = await this.buildLeadCallContext(user, lead, campaign);
+
+    const call = await this.prisma.call.create({
+      data: {
+        organizationId: user.organizationId,
+        leadId,
+        campaignId: campaign.id,
+        status: CallStatus.QUEUED,
+        direction: 'OUTBOUND',
+        isSimulated: false,
+        metadata: {
+          startedBy: user.id,
+          callType: 'phone',
+          idempotencyKey: parsed.idempotencyKey ?? null,
+        },
+      },
     });
 
     try {
@@ -246,6 +272,122 @@ export class CallsService {
       throw new ServiceUnavailableException({
         code: 'RETELL_API_ERROR',
         message: 'Failed to create outbound call with Retell',
+      });
+    }
+  }
+
+  /**
+   * Browser mic web call via Retell — no phone number required.
+   * Returns accessToken for the Retell Web SDK on the client.
+   */
+  async startWebCall(
+    user: SessionUser,
+    leadId: string,
+    input: { campaignId: string; idempotencyKey?: string },
+  ) {
+    const parsed = startCallSchema.parse(input);
+    const lead = await this.leads.ensureNotDoNotCall(user.organizationId, leadId);
+    const campaign = await this.campaigns.getActive(user.organizationId, parsed.campaignId);
+    await this.assertNoActiveCall(user.organizationId, leadId);
+
+    const agentId =
+      campaign.retellAgentId ||
+      this.config.get('RETELL_AGENT_ID') ||
+      (await this.prisma.organizationSettings.findUnique({ where: { organizationId: user.organizationId } }))
+        ?.retellAgentId;
+
+    if (
+      !agentId ||
+      !String(this.config.get('RETELL_API_KEY') || process.env.RETELL_API_KEY || '').trim()
+    ) {
+      throw new ServiceUnavailableException({
+        code: 'MISSING_RETELL_CONFIG',
+        message:
+          'Missing Retell configuration. Set RETELL_API_KEY and RETELL_AGENT_ID (phone number not required for web calls).',
+      });
+    }
+
+    const dynamicVars = await this.buildLeadCallContext(user, lead, campaign);
+
+    const call = await this.prisma.call.create({
+      data: {
+        organizationId: user.organizationId,
+        leadId,
+        campaignId: campaign.id,
+        status: CallStatus.QUEUED,
+        direction: 'OUTBOUND',
+        isSimulated: false,
+        metadata: {
+          startedBy: user.id,
+          callType: 'web',
+          idempotencyKey: parsed.idempotencyKey ?? null,
+        },
+      },
+    });
+
+    try {
+      const result = await this.retell.createWebCall({
+        agentId,
+        metadata: {
+          closerCallId: call.id,
+          leadId: lead.id,
+          campaignId: campaign.id,
+          organizationId: user.organizationId,
+          callType: 'web',
+        },
+        retellLlmDynamicVariables: dynamicVars,
+      });
+
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const updatedCall = await tx.call.update({
+          where: { id: call.id },
+          data: {
+            retellCallId: result.retellCallId,
+            status: CallStatus.IN_PROGRESS,
+            startedAt: new Date(),
+            rawRetellPayload: result.raw as Prisma.InputJsonValue,
+            metadata: {
+              startedBy: user.id,
+              callType: 'web',
+              idempotencyKey: parsed.idempotencyKey ?? null,
+            },
+          },
+        });
+        await tx.lead.update({
+          where: { id: lead.id },
+          data: { status: LeadStatus.CALLING, lastContactedAt: new Date() },
+        });
+        await tx.campaignLead.updateMany({
+          where: { campaignId: campaign.id, leadId: lead.id },
+          data: {
+            attemptCount: { increment: 1 },
+            lastAttemptAt: new Date(),
+            status: 'QUEUED',
+          },
+        });
+        return updatedCall;
+      });
+
+      return {
+        call: updated,
+        accessToken: result.accessToken,
+        retellCallId: result.retellCallId,
+      };
+    } catch (err) {
+      await this.prisma.call.update({
+        where: { id: call.id },
+        data: { status: CallStatus.FAILED, callOutcome: 'FAILED' },
+      });
+      const code = (err as { code?: string })?.code;
+      if (code === 'MISSING_RETELL_CONFIG') {
+        throw new ServiceUnavailableException({
+          code: 'MISSING_RETELL_CONFIG',
+          message: 'Missing Retell configuration',
+        });
+      }
+      throw new ServiceUnavailableException({
+        code: 'RETELL_API_ERROR',
+        message: 'Failed to create web call with Retell',
       });
     }
   }

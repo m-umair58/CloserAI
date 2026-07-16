@@ -16,8 +16,27 @@ export interface RetellOutboundCallResult {
   raw?: unknown;
 }
 
+export interface RetellWebCallRequest {
+  agentId: string;
+  metadata: {
+    closerCallId: string;
+    leadId: string;
+    campaignId: string;
+    organizationId: string;
+    callType: 'web';
+  };
+  retellLlmDynamicVariables: Record<string, string>;
+}
+
+export interface RetellWebCallResult {
+  retellCallId: string;
+  accessToken: string;
+  raw?: unknown;
+}
+
 export interface IRetellClient {
   createPhoneCall(req: RetellOutboundCallRequest): Promise<RetellOutboundCallResult>;
+  createWebCall(req: RetellWebCallRequest): Promise<RetellWebCallResult>;
 }
 
 export interface IRetellSignatureVerifier {

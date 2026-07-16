@@ -6,6 +6,8 @@ import {
   IRetellSignatureVerifier,
   RetellOutboundCallRequest,
   RetellOutboundCallResult,
+  RetellWebCallRequest,
+  RetellWebCallResult,
   toSafeString,
   RetellDynamicVariables,
 } from '@closerai/shared';
@@ -88,8 +90,12 @@ export class RetellClientService implements IRetellClient {
 
   constructor(private readonly config: ConfigService<AppEnv, true>) {}
 
+  private getApiKey(): string {
+    return String(this.config.get('RETELL_API_KEY') || process.env.RETELL_API_KEY || '').trim();
+  }
+
   async createPhoneCall(req: RetellOutboundCallRequest): Promise<RetellOutboundCallResult> {
-    const apiKey = this.config.get('RETELL_API_KEY');
+    const apiKey = this.getApiKey();
     if (!apiKey) {
       throw Object.assign(new Error('Missing Retell configuration'), {
         code: 'MISSING_RETELL_CONFIG',
@@ -116,6 +122,39 @@ export class RetellClientService implements IRetellClient {
       };
     } catch (err) {
       this.logger.error('Retell createPhoneCall failed', err instanceof Error ? err.stack : String(err));
+      throw Object.assign(new Error('Retell API error'), {
+        code: 'RETELL_API_ERROR',
+        cause: err,
+      });
+    }
+  }
+
+  async createWebCall(req: RetellWebCallRequest): Promise<RetellWebCallResult> {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      throw Object.assign(new Error('Missing Retell configuration'), {
+        code: 'MISSING_RETELL_CONFIG',
+      });
+    }
+
+    const RetellSdk = await import('retell-sdk');
+    const Retell = RetellSdk.default;
+    const client = new Retell({ apiKey });
+
+    try {
+      const response = await client.call.createWebCall({
+        agent_id: req.agentId,
+        metadata: req.metadata,
+        retell_llm_dynamic_variables: req.retellLlmDynamicVariables,
+      });
+
+      return {
+        retellCallId: response.call_id,
+        accessToken: response.access_token,
+        raw: response,
+      };
+    } catch (err) {
+      this.logger.error('Retell createWebCall failed', err instanceof Error ? err.stack : String(err));
       throw Object.assign(new Error('Retell API error'), {
         code: 'RETELL_API_ERROR',
         cause: err,

@@ -46,6 +46,9 @@ export default function CallsPage() {
                     </Link>
                     <div className="text-xs text-muted-foreground">{c.lead?.companyName}</div>
                     {c.isSimulated ? <Badge tone="warning">Simulated</Badge> : null}
+                    {(c.metadata as { callType?: string } | null)?.callType === 'web' ? (
+                      <Badge tone="info">Web</Badge>
+                    ) : null}
                   </td>
                   <td className="px-3 py-3">{c.campaign?.name || '—'}</td>
                   <td className="px-3 py-3">{new Date(c.createdAt).toLocaleString()}</td>

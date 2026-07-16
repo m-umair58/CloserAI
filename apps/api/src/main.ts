@@ -1,3 +1,5 @@
+import './load-env';
+import { loadedEnvFiles } from './load-env';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -12,6 +14,10 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   const config = app.get(ConfigService<AppEnv, true>);
   const logger = new Logger('Bootstrap');
+
+  logger.log(`Loaded env files: ${loadedEnvFiles.join(', ') || '(none)'}`);
+  const apiKey = (config.get('RETELL_API_KEY') || process.env.RETELL_API_KEY || '').trim();
+  logger.log(`Retell API key: ${apiKey ? 'configured' : 'MISSING'}`);
 
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser(config.get('COOKIE_SECRET')));

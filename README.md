@@ -7,6 +7,7 @@ AI Sales Call Closer powered **exclusively by Retell AI**. CloserAI lets sales m
 ## Key features
 
 - Retell-powered outbound voice sales conversations
+- **Browser web call** to test the agent with mic/speakers (no phone number)
 - Lead & campaign management with CSV import/export
 - Secure Retell custom functions (availability, booking, DNC, handoff)
 - Signed webhook ingestion with idempotent processing
@@ -44,6 +45,9 @@ cp .env.example .env
 cp .env packages/database/.env
 cp .env apps/api/.env
 cp .env.example apps/web/.env.local
+
+# Put Retell secrets in apps/api/.env (Nest loads that when you run pnpm dev:api).
+# Root .env is also loaded as a fallback.
 
 # 3. Database (Docker Compose OR local Postgres)
 docker compose up -d
